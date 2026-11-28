@@ -109,6 +109,9 @@ def tss3_oracle_auto(started: bool, params: Params, CP: car.CarParams) -> bool:
 def toyota_speed_sign_logging(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and CP.brand == "toyota"
 
+def diagnostic_archive(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return params.get_bool("DiagnosticArchiveEnabled")
+
 def or_(*fns):
   return lambda *args: operator.or_(*(fn(*args) for fn in fns))
 
@@ -122,6 +125,7 @@ procs = [
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
   NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(livestream, notcar)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
+  PythonProcess("diagnosticd", "openpilot.system.diagnostics.diagnosticd", diagnostic_archive),
 
   NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(driverview, livestream), enabled=not WEBCAM),
   PythonProcess("webcamerad", "openpilot.system.camerad.webcam.camerad", driverview, enabled=WEBCAM),
