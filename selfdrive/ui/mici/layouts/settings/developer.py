@@ -54,6 +54,12 @@ class DeveloperLayoutMici(NavWidget):
     self._alpha_long_toggle = BigToggle("alpha longitudinal",
                                         initial_state=ui_state.params.get_bool("AlphaLongitudinalEnabled"),
                                         toggle_callback=self._on_alpha_long_enabled)
+    self._diagnostic_archive_toggle = BigParamControl(
+      "persistent diagnostic archive", "DiagnosticArchiveEnabled",
+      description="Preserve all loggerd data, camera files, and system logs in /data/diagnostics. Archiving pauses before storage " +
+                  "becomes unsafe. While enabled, use http://<comma-ip>:8089 from a phone on the same private network. Logs and " +
+                  "video may contain sensitive data."
+    )
     self._debug_mode_toggle = BigParamControl("ui debug mode", "ShowDebugInfo",
                                               toggle_callback=lambda checked: (gui_app.set_show_touches(checked),
                                                                                gui_app.set_show_fps(checked)))
@@ -65,6 +71,7 @@ class DeveloperLayoutMici(NavWidget):
       self._joystick_toggle,
       self._long_maneuver_toggle,
       self._alpha_long_toggle,
+      self._diagnostic_archive_toggle,
       self._debug_mode_toggle,
     ], snap_items=False)
 
@@ -75,6 +82,7 @@ class DeveloperLayoutMici(NavWidget):
       ("JoystickDebugMode", self._joystick_toggle),
       ("LongitudinalManeuverMode", self._long_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
+      ("DiagnosticArchiveEnabled", self._diagnostic_archive_toggle),
       ("ShowDebugInfo", self._debug_mode_toggle),
     )
     onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)

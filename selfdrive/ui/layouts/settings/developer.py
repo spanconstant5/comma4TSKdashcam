@@ -25,6 +25,11 @@ DESCRIPTIONS = {
     "Enable this to switch to openpilot longitudinal control. Enabling Experimental mode is recommended when enabling openpilot longitudinal control alpha. " +
     "Changing this setting will restart openpilot if the car is powered on."
   ),
+  'diagnostic_archive': tr_noop(
+    "Preserves all loggerd data, camera files, and system logs in /data/diagnostics until you remove them. " +
+    "Archiving pauses before storage becomes unsafe. While enabled, use http://&lt;comma-ip&gt;:8089 from a phone on the same " +
+    "private network. Logs and video may contain sensitive data."
+  ),
 }
 
 
@@ -75,6 +80,13 @@ class DeveloperLayout(Widget):
       enabled=lambda: not ui_state.engaged,
     )
 
+    self._diagnostic_archive_toggle = toggle_item(
+      lambda: tr("Persistent Diagnostic Archive"),
+      description=lambda: tr(self._params.get("DiagnosticArchiveStatus") or DESCRIPTIONS["diagnostic_archive"]),
+      initial_state=self._params.get_bool("DiagnosticArchiveEnabled"),
+      callback=self._on_diagnostic_archive,
+    )
+
     self._ui_debug_toggle = toggle_item(
       lambda: tr("UI Debug Mode"),
       description="",
@@ -90,6 +102,7 @@ class DeveloperLayout(Widget):
       self._joystick_toggle,
       self._long_maneuver_toggle,
       self._alpha_long_toggle,
+      self._diagnostic_archive_toggle,
       self._ui_debug_toggle,
     ], line_separator=True, spacing=0)
 
@@ -137,6 +150,7 @@ class DeveloperLayout(Widget):
       ("JoystickDebugMode", self._joystick_toggle),
       ("LongitudinalManeuverMode", self._long_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
+      ("DiagnosticArchiveEnabled", self._diagnostic_archive_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
@@ -145,6 +159,12 @@ class DeveloperLayout(Widget):
     self._params.put_bool("ShowDebugInfo", state)
     gui_app.set_show_touches(state)
     gui_app.set_show_fps(state)
+
+  def _on_diagnostic_archive(self, state: bool):
+    self._params.put_bool("DiagnosticArchiveEnabled", state)
+    if not state:
+      self._params.remove("DiagnosticArchiveStatus")
+      self._params.remove("DiagnosticArchiveUrl")
 
   def _on_enable_adb(self, state: bool):
     self._params.put_bool("AdbEnabled", state)

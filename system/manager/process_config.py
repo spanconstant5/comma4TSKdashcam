@@ -67,6 +67,9 @@ def tss3_oracle_auto(started: bool, params: Params, CP: car.CarParams, frogpilot
     params.put_bool("Tss3OracleAutoArm", True)
   return is_tss3
 
+def diagnostic_archive(started: bool, params: Params, CP: car.CarParams, frogpilot_toggles: SimpleNamespace) -> bool:
+  return params.get_bool("DiagnosticArchiveEnabled")
+
 def or_(*fns):
   return lambda *args: operator.or_(*(fn(*args) for fn in fns))
 
@@ -101,6 +104,7 @@ procs = [
   NativeProcess("encoderd", "system/loggerd", ["./encoderd"], and_(allow_logging, only_onroad)),
   NativeProcess("stream_encoderd", "system/loggerd", ["./encoderd", "--stream"], notcar),
   PythonProcess("logmessaged", "system.logmessaged", allow_logging),
+  PythonProcess("diagnosticd", "system.diagnostics.diagnosticd", diagnostic_archive),
 
   NativeProcess("camerad", "system/camerad", ["./camerad"], driverview, enabled=not WEBCAM),
   PythonProcess("webcamerad", "tools.webcam.camerad", driverview, enabled=WEBCAM),

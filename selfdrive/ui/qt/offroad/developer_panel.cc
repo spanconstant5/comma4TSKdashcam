@@ -62,6 +62,12 @@ DeveloperPanel::DeveloperPanel(SettingsWindow *parent) : QFrame(parent) {
 
   mainList->addItem(new Tss3OracleControl(this));
 
+  mainList->addItem(new ParamControl(
+    "DiagnosticArchiveEnabled", tr("Persistent Diagnostic Archive"),
+    tr("Preserve all loggerd data, camera files, and system logs in /data/diagnostics. Archiving pauses before storage becomes "
+       "unsafe. While enabled, use http://<comma-ip>:8089 from a phone on the same private network. Logs and video may contain "
+       "sensitive data."), ""));
+
   // Joystick and longitudinal maneuvers should be hidden on release branches
   is_release = false;
 
