@@ -73,6 +73,9 @@ def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
 def tss3_oracle_auto(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("Tss3OracleAutoArm")
 
+def diagnostic_archive(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return params.get_bool("DiagnosticArchiveEnabled")
+
 def nav_assist(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IQNavAssistDev") and params.get_bool("IQAndroidNav")
 
@@ -212,6 +215,7 @@ procs = [
   NativeProcess("stream_encoderd", "iqpilot/system/loggerd", ["./encoderd", "--stream"], or_(notcar, livestream, sentry_recording),
                 restart_if_crash=True),
   PythonProcess("logmessaged", "iqpilot.system.logmessaged", always_run, restart_if_crash=True),
+  PythonProcess("diagnosticd", "iqpilot.system.diagnostics.diagnosticd", diagnostic_archive, restart_if_crash=True),
 
   NativeProcess("camerad", "iqpilot/system/camerad", ["./camerad"], or_(driverview, livestream, sentry_recording), restart_if_crash=True),
   PythonProcess("proclogd", "iqpilot.system.proclogd", only_onroad, enabled=platform.system() != "Darwin"),

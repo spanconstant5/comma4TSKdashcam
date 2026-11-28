@@ -38,6 +38,11 @@ DESCRIPTIONS = {
   'tss3_oracle': tr_noop(
     "Install and verify the volatile TSS3 steering signer. Use only while parked and offroad; this does not flash the EPS."
   ),
+  'diagnostic_archive': tr_noop(
+    "Preserves all loggerd data, camera files, and system logs in /data/diagnostics until you remove them. " +
+    "Archiving pauses before storage becomes unsafe. While enabled, use http://&lt;comma-ip&gt;:8089 from a phone on the same " +
+    "private network. Logs and video may contain sensitive data."
+  ),
 }
 
 
@@ -106,6 +111,13 @@ class DeveloperLayout(Widget):
       enabled=lambda: ui_state.is_offroad() and not ui_state.engaged,
     )
 
+    self._diagnostic_archive_toggle = toggle_item(
+      lambda: tr("Persistent Diagnostic Archive"),
+      description=lambda: tr(self._params.get("DiagnosticArchiveStatus") or DESCRIPTIONS["diagnostic_archive"]),
+      initial_state=self._params.get_bool("DiagnosticArchiveEnabled"),
+      callback=self._on_diagnostic_archive,
+    )
+
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
     self._scroller = Scroller([
@@ -117,6 +129,7 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._tss3_oracle_auto_toggle,
       self._tss3_oracle_button,
+      self._diagnostic_archive_toggle,
     ], line_separator=True, spacing=0)
 
     # Toggles should be not available to change in onroad state
@@ -161,12 +174,19 @@ class DeveloperLayout(Widget):
       ("LongitudinalManeuverMode", self._long_maneuver_toggle),
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("Tss3OracleAutoArm", self._tss3_oracle_auto_toggle),
+      ("DiagnosticArchiveEnabled", self._diagnostic_archive_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
 
   def _on_tss3_oracle_bringup(self):
     if ui_state.is_offroad():
       gui_app.push_widget(Tss3OracleBringupDialog())
+
+  def _on_diagnostic_archive(self, state: bool):
+    self._params.put_bool("DiagnosticArchiveEnabled", state)
+    if not state:
+      self._params.remove("DiagnosticArchiveStatus")
+      self._params.remove("DiagnosticArchiveUrl")
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state)
