@@ -36,6 +36,7 @@ Every per-car package puts the topology result first in both `report.md` and `re
 - openpilot, Panda, branch, commit, and device metadata;
 - raw cached `CarParams` blobs and recent qlog/rlog route references;
 - a compact `port_seed.json` handoff with the exact per-car firmware tuples, topology result, TSS3 `0x08A` bus ownership, EPS diagnostic observations, and recapture recommendations;
+- a pinned comparison against Calvin Park's `calvinpark/openpilot:span` investigation at commit `eeb87f4`, including its passive READY/SecOC shape test and an explicit list of what this capture missed;
 - a manifest with file sizes and SHA-256 hashes;
 - an explicit list of information still requiring authorized vehicle-specific bench work.
 
@@ -46,6 +47,8 @@ Other makes still receive the full capture, but the topology gate reports `profi
 ## Safety and privacy boundary
 
 Signer Start does not send CAN, enter diagnostic sessions, attempt SecurityAccess, read ECU memory, write RAM/flash, or inject code. It is an extractor for passive discovery evidence, not a universal signer loader.
+
+Calvin's `span` branch also contains active, vehicle-specific UDS probes. Those are not copied into this general enrollment build. The report separates evidence absent from the capture from work deliberately deferred by this passive boundary, and it does not assume the Corolla's EPS bus, addresses, firmware, SecurityAccess behavior, or signed-message IDs apply to another TSS3 vehicle.
 
 The ZIP contains a VIN, device identifiers, and raw vehicle traffic. Keep it private unless you deliberately choose to share it with a researcher.
 

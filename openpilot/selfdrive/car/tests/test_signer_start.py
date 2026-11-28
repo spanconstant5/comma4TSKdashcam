@@ -3,7 +3,8 @@ import zipfile
 from pathlib import Path
 
 from openpilot.selfdrive.car.signer_start import (
-  MessageStats, _write_package, analyze_topology, build_port_seed, build_report, render_markdown, vehicle_enrollment,
+  MessageStats, _write_package, analyze_secoc_shape, analyze_topology, build_port_seed, build_report, render_markdown,
+  vehicle_enrollment,
 )
 
 
@@ -126,3 +127,27 @@ def test_tss3_control_request_on_both_sides_blocks_port_readiness() -> None:
   assert report["tss3_vehicle_analysis"]["control_request_0x08a"]["multiple_physical_sides"]
   assert report["readiness"]["status"] == "MORE_DATA_REQUIRED"
   assert any("0x08A appears on both" in item for item in report["recommended_next_capture"])
+
+
+def test_calvin_span_comparison_reports_covered_missing_and_deferred_work() -> None:
+  data = inventory(CHASSIS, CAMERA)
+  sync = MessageStats()
+  signed = MessageStats()
+  for index in range(12):
+    sync.add(index.to_bytes(8, "big"), index)
+    signed.add(b"\x11\x22\x33\x44" + index.to_bytes(4, "big"), index)
+  data[1] = {0x00F: sync, 0x321: signed}
+
+  secoc = analyze_secoc_shape(data)
+  assert secoc["sync_0x00f"][0]["bus"] == 1
+  assert secoc["signed_shape_candidates"][0]["address"] == "0x321"
+
+  vehicle = {"available": True, "brand": "toyota", "car_fingerprint": "TEST CAR", "fuzzy_fingerprint": False}
+  firmware = [{"ecu": "eps", "address": "0x7A1", "firmware_version_hex": "0102"}]
+  report = build_report(data, 60.0, 24, vehicle, firmware, {}, [])
+  comparison = report["calvin_span_comparison"]
+  assert comparison["reference"]["commit"] == "eeb87f4f9cbcba2ee9c358c8d93015a513c1f822"
+  assert any("paired Not-Ready-to-Drive" in item for item in comparison["missed_by_this_capture"])
+  assert any("SecurityAccess" in item for item in comparison["intentionally_deferred_by_passive_boundary"])
+  assert "Comparison with Calvin" in render_markdown(report)
+  assert build_port_seed(report)["calvin_span_comparison"] == comparison

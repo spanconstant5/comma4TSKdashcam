@@ -27,6 +27,12 @@ from typing import Any
 REPORT_SCHEMA = "signer-start-report-v1"
 PORT_SEED_SCHEMA = "signer-start-port-seed-v1"
 STATUS_SCHEMA = "signer-start-status-v1"
+CALVIN_SPAN_REFERENCE = {
+  "repository": "https://github.com/calvinpark/openpilot",
+  "branch": "span",
+  "commit": "eeb87f4f9cbcba2ee9c358c8d93015a513c1f822",
+  "investigation": "tsk/COROLLA_INVESTIGATION.md",
+}
 DEFAULT_OUTPUT_ROOT = Path("/data/signer-start")
 EXPECTED_CHASSIS_BUS = 0
 EXPECTED_CAMERA_BUS = 2
@@ -83,6 +89,7 @@ class MessageStats:
   count: int = 0
   lengths: Counter[int] = field(default_factory=Counter)
   samples: list[str] = field(default_factory=list)
+  payload_samples: list[str] = field(default_factory=list)
   first_ns: int | None = None
   last_ns: int | None = None
 
@@ -92,6 +99,10 @@ class MessageStats:
     sample = dat.hex()
     if len(self.samples) < 3 and sample not in self.samples:
       self.samples.append(sample)
+    # Keep a bounded payload series for Calvin's offline SecOC shape test. The
+    # complete, unbounded stream remains in can_capture.jsonl.
+    if len(self.payload_samples) < 256:
+      self.payload_samples.append(sample)
     self.first_ns = mono_ns if self.first_ns is None else self.first_ns
     self.last_ns = mono_ns
 
@@ -102,6 +113,7 @@ class MessageStats:
       "lengths": {str(length): count for length, count in sorted(self.lengths.items())},
       "can_fd_observed": any(length > 8 for length in self.lengths),
       "samples": self.samples,
+      "payload_samples_retained": len(self.payload_samples),
       "first_monotonic_ns": self.first_ns,
       "last_monotonic_ns": self.last_ns,
     }
@@ -325,6 +337,105 @@ def _signer_evidence(inventory: dict[int, dict[int, MessageStats]], capture_seco
   return ret
 
 
+def analyze_secoc_shape(inventory: dict[int, dict[int, MessageStats]], min_samples: int = 8) -> dict[str, Any]:
+  """Apply the passive READY/SecOC shape test from Calvin's span branch."""
+  candidates: list[dict[str, Any]] = []
+  sync: list[dict[str, Any]] = []
+  for bus, messages in sorted(inventory.items()):
+    if bus >= RECEIPT_BUS_MIN:
+      continue
+    for address, stats in sorted(messages.items()):
+      samples = stats.payload_samples
+      if address == 0x0F:
+        sync.append({
+          "bus": bus,
+          "address": "0x00F",
+          "frames": stats.count,
+          "retained_samples": len(samples),
+          "retained_distinct": len(set(samples)),
+        })
+        continue
+      if len(samples) < min_samples:
+        continue
+      width = min(len(sample) for sample in samples) // 2
+      if width < 4:
+        continue
+      tails = [sample[-8:] for sample in samples]
+      heads = [sample[:-8] for sample in samples]
+      tail_ratio = len(set(tails)) / len(tails)
+      head_ratio = len(set(heads)) / len(heads)
+      if tail_ratio >= 0.9 and tail_ratio - head_ratio >= 0.3:
+        candidates.append({
+          "bus": bus,
+          "address": f"0x{address:03X}",
+          "frames": stats.count,
+          "retained_samples": len(samples),
+          "tail_distinct_ratio": round(tail_ratio, 3),
+          "head_distinct_ratio": round(head_ratio, 3),
+        })
+  candidates.sort(key=lambda item: (-item["frames"], item["bus"], item["address"]))
+  return {
+    "method": "Calvin span capture_ready.py structural heuristic: changing 4-byte tail with a comparatively stable head",
+    "sample_cap_per_bus_address": 256,
+    "sync_0x00f": sync,
+    "signed_shape_candidates": candidates,
+    "ready_mode_assessment": (
+      "SecOC sync traffic observed; this is evidence of READY on the investigated Corolla, not a universal READY proof."
+      if sync else
+      "No 0x00F sync traffic was observed, so the capture does not reproduce Calvin's Corolla READY evidence."
+    ),
+  }
+
+
+def compare_calvin_span(inventory: dict[int, dict[int, MessageStats]], frame_count: int,
+                        vehicle: dict[str, Any], firmware: list[dict[str, Any]]) -> dict[str, Any]:
+  """State exactly what this passive package covers or misses versus Calvin's investigation."""
+  secoc = analyze_secoc_shape(inventory)
+  eps_firmware = any("eps" in entry.get("ecu", "").lower() for entry in firmware)
+  diag_request = any(0x7A1 in messages for bus, messages in inventory.items() if bus < RECEIPT_BUS_MIN)
+  diag_response = any(0x7A9 in messages for bus, messages in inventory.items() if bus < RECEIPT_BUS_MIN)
+  covered = [
+    "raw full-payload receive-only CAN stream on every bus" if frame_count else "no raw CAN frames were captured",
+    "per-bus arbitration IDs, counts, DLCs, CAN-FD observation, and representative payloads",
+    "0x00F sync detection and Calvin's changing-tail/stable-head SecOC candidate heuristic",
+    "cached openpilot fingerprint, CarParams, ECU firmware tuples, and recent log references",
+    "topology classification before any signer-port conclusion",
+  ]
+  missed: list[str] = []
+  if not secoc["sync_0x00f"]:
+    missed.append("0x00F SecOC sync traffic / Corolla READY evidence")
+  if not secoc["signed_shape_candidates"]:
+    missed.append("a passive signed-message candidate with a changing MAC-like tail and stable head")
+  if not eps_firmware:
+    missed.append("a cached EPS firmware identity")
+  if not (diag_request or diag_response):
+    missed.append("passively observed EPS diagnostic traffic at 0x7A1/0x7A9, so the EPS diagnostic bus is not evidenced by this capture")
+  missed.append("a paired Not-Ready-to-Drive versus READY capture; one Signer Start run records only one vehicle state")
+  return {
+    "reference": CALVIN_SPAN_REFERENCE,
+    "comparison_scope": (
+      "Evidence comparison only. Calvin's span branch is vehicle-specific and includes active diagnostics; "
+      "Signer Start remains a general, receive-only enrollment tool."
+    ),
+    "passive_secoc_analysis": secoc,
+    "covered_by_signer_start": covered,
+    "missed_by_this_capture": missed,
+    "intentionally_deferred_by_passive_boundary": [
+      "active EPS address/bus probing and diagnostic-session state reads",
+      "DID, UDS service/sub-function, responder-address, and NRtD/READY mode-difference sweeps",
+      "SecurityAccess seed/key requests or algorithm testing",
+      "ReadMemoryByAddress, ECU reset, CommunicationControl, ControlDTCSetting, RequestDownload, TransferData, and RoutineControl tests",
+      "firmware/DataFlash/RAM acquisition and offline key matching",
+    ],
+    "calvin_vehicle_specific_facts_not_assumed_for_another_car": [
+      "EPS address 0x7A1/0x7A9 and panda bus 1",
+      "EPS part 8965F1208000",
+      "0x00F as the READY sync marker and any protected arbitration-ID set",
+      "diagnostic service behavior, SecurityAccess level, memory map, and loader path",
+    ],
+  }
+
+
 def vehicle_enrollment(vehicle: dict[str, Any], firmware: list[dict[str, Any]]) -> dict[str, Any]:
   """Build a stable, non-VIN directory key for one car/firmware set."""
   vin = str(vehicle.get("vin", "")).strip()
@@ -418,6 +529,7 @@ def build_report(inventory: dict[int, dict[int, MessageStats]], capture_seconds:
                     and not vehicle.get("fuzzy_fingerprint", True))
   eps_firmware = any("eps" in entry.get("ecu", "").lower() for entry in firmware)
   signer_traffic = _signer_evidence(inventory, capture_seconds)
+  calvin_comparison = compare_calvin_span(inventory, frame_count, vehicle, firmware)
   checks = [
     {"name": "physical topology", "passed": topology["gate"] == "PASS", "detail": topology["gate_reason"]},
     {"name": "exact vehicle identity", "passed": bool(exact_identity),
@@ -453,6 +565,7 @@ def build_report(inventory: dict[int, dict[int, MessageStats]], capture_seconds:
     "vehicle": vehicle,
     "firmware_inventory": firmware,
     "signer_relevant_traffic": signer_traffic,
+    "calvin_span_comparison": calvin_comparison,
     "system_metadata": metadata,
     "recent_log_references": log_references,
     "readiness": {"status": "READY_FOR_AUTHORIZED_LAB_ANALYSIS" if ready else "MORE_DATA_REQUIRED", "checks": checks},
@@ -518,7 +631,18 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += ["## 6. Recommended next capture", ""]
     lines += [f"- {item}" for item in report["recommended_next_capture"]]
     lines.append("")
-  lines += ["## 7. Vehicle-specific lab work still required", ""]
+  comparison = report["calvin_span_comparison"]
+  secoc = comparison["passive_secoc_analysis"]
+  lines += ["## 7. Comparison with Calvin's `span` investigation", "",
+            f"- Reference: `{comparison['reference']['commit']}` on `calvinpark/openpilot:span`",
+            f"- 0x00F sync observations: {len(secoc['sync_0x00f'])}",
+            f"- Signed-shape candidates: {len(secoc['signed_shape_candidates'])}",
+            f"- READY assessment: {secoc['ready_mode_assessment']}", "",
+            "### What this capture still missed", ""]
+  lines += [f"- {item}" for item in comparison["missed_by_this_capture"]]
+  lines += ["", "### Intentionally deferred by the passive boundary", ""]
+  lines += [f"- {item}" for item in comparison["intentionally_deferred_by_passive_boundary"]]
+  lines += ["", "## 8. Vehicle-specific lab work still required", ""]
   lines += [f"- {item}" for item in report["still_requires_vehicle_specific_lab_work"]]
   lines += ["", "## Safety and privacy boundary", "",
             "This package contains vehicle identifiers and raw CAN traffic. Keep it private unless deliberately sharing it with a researcher. ",
@@ -563,6 +687,7 @@ def build_port_seed(report: dict[str, Any]) -> dict[str, Any]:
     "tss3": report["tss3_vehicle_analysis"],
     "readiness": report["readiness"],
     "recommended_next_capture": report["recommended_next_capture"],
+    "calvin_span_comparison": report["calvin_span_comparison"],
     "raw_can_file": report["capture"]["raw_file"],
     "safety_boundary": report["safety_boundary"],
   }
