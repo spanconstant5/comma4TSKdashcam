@@ -44,6 +44,11 @@ DESCRIPTIONS = {
     "2025 Corolla TSS3 RAM signer. Arm while the vehicle is fully off and in Park, then press the brake and POWER normally. " +
     "The resident is volatile and must be loaded again after the EPS loses power. No EPS flash writes are performed."
   ),
+  'diagnostic_archive': tr_noop(
+    "Preserves all loggerd data, camera files, and system logs in /data/diagnostics until you remove them. " +
+    "Archiving pauses before storage becomes unsafe. While enabled, a read-only download page is available to private-network " +
+    "devices at http://&lt;comma-ip&gt;:8089. Logs and video may contain sensitive data."
+  ),
 }
 
 
@@ -118,6 +123,12 @@ class DeveloperLayout(Widget):
       enabled=lambda: ui_state.is_offroad() and not ui_state.engaged,
     )
 
+    self._diagnostic_archive_toggle = toggle_item(
+      lambda: tr("Persistent Diagnostic Archive"),
+      description=lambda: tr(self._params.get("DiagnosticArchiveStatus") or DESCRIPTIONS["diagnostic_archive"]),
+      initial_state=self._params.get_bool("DiagnosticArchiveEnabled"),
+      callback=self._on_diagnostic_archive,
+    )
     self._ui_debug_toggle = toggle_item(
       lambda: tr("UI Debug Mode"),
       description="",
@@ -145,6 +156,7 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
       self._always_hold_toggle,
+      self._diagnostic_archive_toggle,
       self._ui_debug_toggle,
       self._cellular_disabled_toggle,
     ], line_separator=True, spacing=0)
@@ -204,6 +216,7 @@ class DeveloperLayout(Widget):
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       (HOLD_KEY, self._always_hold_toggle),
+      ("DiagnosticArchiveEnabled", self._diagnostic_archive_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
       ("CellularDisabled", self._cellular_disabled_toggle),
     ):
@@ -215,6 +228,12 @@ class DeveloperLayout(Widget):
     if ui_state.is_offroad():
       self._params.put_bool(HOLD_KEY, state, block=True)
     self._always_hold_toggle.action_item.set_state(self._params.get_bool(HOLD_KEY))
+
+  def _on_diagnostic_archive(self, state: bool):
+    self._params.put_bool("DiagnosticArchiveEnabled", state, block=True)
+    if not state:
+      self._params.remove("DiagnosticArchiveStatus")
+      self._params.remove("DiagnosticArchiveUrl")
 
   def _on_tss3_oracle_bringup(self):
     if ui_state.is_offroad():

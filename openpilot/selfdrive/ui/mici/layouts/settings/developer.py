@@ -125,6 +125,13 @@ class DeveloperLayoutMici(NavScroller):
                                            toggle_callback=self._on_always_hold, description=HOLD_DESCRIPTION)
     self._navigation_toggle = BigParamControl("navigation (alpha)", "NavigationEnabled",
                                               description="Turn-by-turn navigation with a route map. Set a destination from comma connect.")
+
+    self._diagnostic_archive_toggle = BigParamControl(
+      "persistent diagnostic archive", "DiagnosticArchiveEnabled",
+      description="Preserve all loggerd data, camera files, and system logs in /data/diagnostics. Archiving pauses before storage " +
+                  "becomes unsafe. While enabled, use http://<comma-ip>:8089 from a phone on the same private network. Logs and " +
+                  "video may contain sensitive data."
+    )
     self._debug_mode_toggle = BigParamControl("ui debug mode", "ShowDebugInfo",
                                               toggle_callback=lambda checked: (gui_app.set_show_touches(checked), gui_app.set_show_fps(checked)),
                                               description="Show touch locations and the UI frame rate.")
@@ -141,6 +148,7 @@ class DeveloperLayoutMici(NavScroller):
       self._joystick_toggle,
       self._alpha_long_toggle,
       self._always_hold_toggle,
+      self._diagnostic_archive_toggle,
       self._debug_mode_toggle,
       self._navigation_toggle,
       self._cellular_off_toggle,
@@ -153,6 +161,7 @@ class DeveloperLayoutMici(NavScroller):
       ("JoystickDebugMode", self._joystick_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       (HOLD_KEY, self._always_hold_toggle),
+      ("DiagnosticArchiveEnabled", self._diagnostic_archive_toggle),
       ("ShowDebugInfo", self._debug_mode_toggle),
       ("NavigationEnabled", self._navigation_toggle),
       ("CellularDisabled", self._cellular_off_toggle),
