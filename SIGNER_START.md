@@ -48,7 +48,7 @@ Other makes still receive the full capture, but the topology gate reports `profi
 
 Signer Start does not send CAN, enter diagnostic sessions, attempt SecurityAccess, read ECU memory, write RAM/flash, or inject code. It is an extractor for passive discovery evidence, not a universal signer loader.
 
-Calvin's `span` branch also contains active, vehicle-specific UDS probes. Those are not copied into this general enrollment build. The report separates evidence absent from the capture from work deliberately deferred by this passive boundary, and it does not assume the Corolla's EPS bus, addresses, firmware, SecurityAccess behavior, or signed-message IDs apply to another TSS3 vehicle.
+Calvin's `span` branch also contains active, vehicle-specific UDS probes. Those are not copied into this general enrollment build. The report separately lists (1) evidence absent from the new capture, (2) gaps documented in Calvin's own investigation, and (3) work deliberately deferred by this passive boundary. It does not assume the Corolla's EPS bus, addresses, firmware, SecurityAccess behavior, or signed-message IDs apply to another TSS3 vehicle.
 
 The ZIP contains a VIN, device identifiers, and raw vehicle traffic. Keep it private unless you deliberately choose to share it with a researcher.
 
