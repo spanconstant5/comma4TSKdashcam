@@ -1,6 +1,6 @@
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
-from openpilot.selfdrive.ui.signer_start_launcher import capture_running, start_capture, status_label, status_message
+from openpilot.selfdrive.ui.signer_setup_launcher import action_prompt, run_action, setup_running, status_instruction, status_label, status_message
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.list_view import button_item, toggle_item
@@ -26,10 +26,9 @@ DESCRIPTIONS = {
     "Enable this to switch to openpilot longitudinal control. " +
     "Changing this setting will restart openpilot if the car is powered on."
   ),
-  'signer_start': tr_noop(
-    "Enroll this car with a passive, topology-first research package for starting its RAM-resident signer port. "
-    "It records CAN traffic and existing vehicle/firmware metadata, but never transmits CAN or changes an ECU. "
-    "Packages are saved under /data/signer-start."
+  'signer_setup': tr_noop(
+    "A guided, parked first-time enrollment that captures Not Ready To Drive, Ready To Drive, and returned-NRTD traffic. "
+    "It learns the harness roles by consensus and saves a local research profile without transmitting CAN or changing ECU/panda state."
   ),
 }
 
@@ -40,12 +39,12 @@ class DeveloperLayout(Widget):
     self._params = Params()
     self._is_release = self._params.get_bool("IsReleaseBranch")
 
-    self._signer_start_btn = button_item(
-      lambda: tr("Signer Start Research Capture"),
+    self._signer_setup_btn = button_item(
+      lambda: tr("First-Time Signer Setup"),
       status_label,
-      description=lambda: tr(DESCRIPTIONS["signer_start"]),
-      callback=self._on_signer_start,
-      enabled=ui_state.is_offroad,
+      description=lambda: status_instruction() or tr(DESCRIPTIONS["signer_setup"]),
+      callback=self._on_signer_setup,
+      enabled=lambda: not ui_state.engaged,
     )
 
     # Build items and keep references for callbacks/state updates
@@ -105,7 +104,7 @@ class DeveloperLayout(Widget):
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
     self._scroller = Scroller([
-      self._signer_start_btn,
+      self._signer_setup_btn,
       self._adb_toggle,
       self._ssh_toggle,
       self._ssh_keys,
@@ -119,14 +118,18 @@ class DeveloperLayout(Widget):
     # Toggles should be not available to change in onroad state
     ui_state.add_offroad_transition_callback(self._update_toggles)
 
-  def _on_signer_start(self):
-    if capture_running():
+  def _on_signer_setup(self):
+    if setup_running():
       gui_app.push_widget(alert_dialog(status_message()))
       return
-    started, message = start_capture()
-    if started:
-      message += "\n\nThe package will be saved under /data/signer-start. It contains private vehicle identifiers and raw CAN data."
-    gui_app.push_widget(alert_dialog(message))
+    title, prompt = action_prompt()
+
+    def confirmed(result: DialogResult):
+      if result == DialogResult.CONFIRM:
+        _, message = run_action()
+        gui_app.push_widget(alert_dialog(message))
+
+    gui_app.push_widget(ConfirmDialog(f"{title}\n\n{prompt}", tr("Continue"), callback=confirmed))
 
   def _render(self, rect):
     self._scroller.render(rect)
