@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import time
 import raylib_nb as rl
+from openpilot.cereal import log
 
 from openpilot.selfdrive.ui.signer_setup_launcher import overlay_status
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
+
+AlertSize = log.SelfdriveState.AlertSize
 
 
 class SignerSetupOverlay(Widget):
@@ -34,8 +37,10 @@ class SignerSetupOverlay(Widget):
   def _render(self, rect: rl.Rectangle):
     if not self._status or not ui_state.started or ui_state.engaged:
       return
+    if not ui_state.sm.seen["selfdriveState"] or ui_state.sm["selfdriveState"].alertSize != AlertSize.none:
+      return
     car_state = ui_state.sm["carState"]
-    if ui_state.sm.seen["carState"] and not car_state.standstill:
+    if not ui_state.sm.seen["carState"] or not car_state.standstill:
       return
     width = min(rect.width - 80, 1100)
     height = 190

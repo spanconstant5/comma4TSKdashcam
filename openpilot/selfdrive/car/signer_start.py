@@ -18,6 +18,7 @@ import sys
 import time
 import zipfile
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -213,9 +214,9 @@ def analyze_topology(inventory: dict[int, dict[int, MessageStats]] | dict[str, A
     chassis_scores = {bus: len(hits) for bus, hits in chassis_hits.items()}
     camera_scores = {bus: len(hits) for bus, hits in camera_hits.items()}
     if chassis_scores and max(chassis_scores.values()) >= 2:
-      chassis_bus = max(chassis_scores, key=chassis_scores.get)
+      chassis_bus = max(chassis_scores, key=lambda bus: chassis_scores[bus])
     if camera_scores and max(camera_scores.values()) >= 2:
-      camera_bus = max(camera_scores, key=camera_scores.get)
+      camera_bus = max(camera_scores, key=lambda bus: camera_scores[bus])
 
     if chassis_bus is None or camera_bus is None or chassis_bus == camera_bus:
       status, confidence = "mixed_or_unknown", 0.2
@@ -749,7 +750,8 @@ def _write_package(run_dir: Path, report: dict[str, Any], raw_params: dict[str, 
   return archive
 
 
-def collect_live(duration: float, wait_timeout: float, output_root: Path) -> tuple[Path, dict[str, Any]]:
+def collect_live(duration: float, wait_timeout: float, output_root: Path,
+                 capture_guard: Callable[[], None] | None = None) -> tuple[Path, dict[str, Any]]:
   import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
 
@@ -780,12 +782,16 @@ def collect_live(duration: float, wait_timeout: float, output_root: Path) -> tup
   wait_deadline = time.monotonic() + wait_timeout
   with (run_dir / "can_capture.jsonl").open("w", encoding="utf-8", buffering=1024 * 1024) as raw_can:
     while not _stop_requested:
+      if capture_guard is not None:
+        capture_guard()
       now = time.monotonic()
       if capture_start is None and now >= wait_deadline:
         break
       if capture_start is not None and now - capture_start >= duration:
         break
       events = messaging.drain_sock(can_sock, wait_for_one=True)
+      if capture_guard is not None:
+        capture_guard()
       if not events:
         continue
       if capture_start is None:
