@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Guided, receive-only first-time signer research enrollment.
+
+The wizard deliberately separates observation from control. It records three
+operator-labelled, parked vehicle states, resolves the physical harness roles by
+consensus, and writes a local profile for later authorized research. It never sends
+CAN, changes panda safety/routing, unlocks an ECU, dumps memory, or loads a signer.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import signal
+import time
+import zipfile
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from openpilot.selfdrive.car import signer_start
+
+
+SETUP_SCHEMA = "signer-setup-state-v1"
+PROFILE_SCHEMA = "signer-setup-profile-v1"
+DEFAULT_ROOT = Path("/data/signer-setup")
+STAGES = ("nrtd", "ready", "return_nrtd")
+NEXT_STAGE = {"nrtd": "await_ready", "ready": "await_return_nrtd", "return_nrtd": "complete"}
+EXPECTED_WAIT_STAGE = {"nrtd": "await_nrtd", "ready": "await_ready", "return_nrtd": "await_return_nrtd"}
+TSK_DUMPER_URL = "https://docs.google.com/document/d/15SGc75xf2APEI8hePDwYObwrK4ig_fO7kr5fY2eaN4Q/edit?tab=t.0"
+
+
+def _now() -> str:
+  return datetime.now(timezone.utc).isoformat()
+
+
+def _atomic_json(path: Path, value: Any) -> None:
+  path.parent.mkdir(parents=True, exist_ok=True)
+  temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+  temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+  temporary.replace(path)
+
+
+def read_state(root: Path = DEFAULT_ROOT) -> dict[str, Any] | None:
+  try:
+    value = json.loads((root / "state.json").read_text(encoding="utf-8"))
+    return value if value.get("schema") == SETUP_SCHEMA else None
+  except (OSError, ValueError, TypeError):
+    return None
+
+
+def _write_state(root: Path, state: dict[str, Any]) -> dict[str, Any]:
+  state["schema"] = SETUP_SCHEMA
+  state["updated_utc"] = _now()
+  _atomic_json(root / "state.json", state)
+  return state
+
+
+def begin_setup(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
+  current = read_state(root)
+  if current and current.get("stage", "").startswith("capturing_"):
+    raise RuntimeError("A first-time setup capture is already running.")
+  stamp = time.strftime("%Y%m%dT%H%M%S", time.localtime())
+  session_id = f"{stamp}-{os.getpid()}-{time.time_ns() & 0xFFFF:04x}"
+  session_dir = root / "sessions" / session_id
+  session_dir.mkdir(parents=True, exist_ok=False)
+  return _write_state(root, {
+    "session_id": session_id,
+    "session_dir": str(session_dir),
+    "stage": "await_nrtd",
+    "progress": 0,
+    "title": "Step 1 of 3: Not Ready To Drive",
+    "instruction": (
+      "Park safely. Put the vehicle in Not Ready To Drive mode, keep openpilot disengaged, "
+      "then return here and tap CAPTURE NRTD."
+    ),
+    "captures": {},
+    "done": False,
+    "error": False,
+  })
+
+
+def _state_snapshot(timeout: float = 2.0) -> dict[str, Any]:
+  """Record generic runtime signals and block a capture if the car is moving/engaged."""
+  try:
+    import openpilot.cereal.messaging as messaging
+    sm = messaging.SubMaster(["deviceState", "pandaStates", "carState", "selfdriveState"])
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+      sm.update(100)
+      if sm.seen["pandaStates"] and sm.seen["carState"]:
+        break
+    pandas = sm["pandaStates"] if sm.seen["pandaStates"] else []
+    snapshot = {
+      "device_started": bool(sm["deviceState"].started) if sm.seen["deviceState"] else None,
+      "ignition": any(bool(p.ignitionLine or p.ignitionCan) for p in pandas),
+      "car_state_seen": bool(sm.seen["carState"]),
+      "standstill": bool(sm["carState"].standstill) if sm.seen["carState"] else None,
+      "v_ego_mps": round(float(sm["carState"].vEgo), 3) if sm.seen["carState"] else None,
+      "openpilot_enabled": bool(sm["selfdriveState"].enabled) if sm.seen["selfdriveState"] else None,
+    }
+    if snapshot["v_ego_mps"] is not None and snapshot["v_ego_mps"] > 0.3:
+      raise RuntimeError("Capture refused because the vehicle is moving. Park before continuing.")
+    if snapshot["openpilot_enabled"]:
+      raise RuntimeError("Capture refused because openpilot is engaged. Disengage before continuing.")
+    return snapshot
+  except RuntimeError:
+    raise
+  except Exception as exc:
+    return {"snapshot_error": f"{type(exc).__name__}: {exc}"}
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+  return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _stage_result(stage_root: Path) -> tuple[Path, dict[str, Any]]:
+  latest = Path((stage_root / "LATEST").read_text(encoding="utf-8").strip())
+  return latest, _read_json(latest / "report.json")
+
+
+def _raw_inventory(path: Path) -> dict[int, dict[int, dict[str, Any]]]:
+  inventory: dict[int, dict[int, dict[str, Any]]] = defaultdict(dict)
+  with path.open(encoding="utf-8") as stream:
+    for line in stream:
+      try:
+        frame = json.loads(line)
+        bus, address, payload = int(frame["bus"]), int(frame["address"]), str(frame["data"])
+      except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+        continue
+      if bus >= signer_start.RECEIPT_BUS_MIN:
+        continue
+      item = inventory[bus].setdefault(address, {"count": 0, "payloads": set()})
+      item["count"] += 1
+      if len(item["payloads"]) < 512:
+        item["payloads"].add(payload)
+  return inventory
+
+
+def _topology_consensus(reports: dict[str, dict[str, Any]]) -> dict[str, Any]:
+  observations = []
+  for stage, report in reports.items():
+    topology = report["topology"]
+    if topology.get("topology_resolved"):
+      observations.append({
+        "stage": stage,
+        "chassis_bus": topology.get("observed_chassis_bus"),
+        "camera_bus": topology.get("observed_camera_bus"),
+        "confidence": float(topology.get("confidence", 0.0)),
+        "classification": topology.get("status"),
+      })
+  pairs = Counter((item["chassis_bus"], item["camera_bus"]) for item in observations)
+  selected = pairs.most_common(1)[0][0] if pairs else None
+  matching = [item for item in observations if (item["chassis_bus"], item["camera_bus"]) == selected]
+  conflicts = [item for item in observations if (item["chassis_bus"], item["camera_bus"]) != selected]
+  confidence = sum(item["confidence"] for item in matching) / len(matching) if matching else 0.0
+  accepted = len(matching) >= 2 and not conflicts and confidence >= 0.65
+  if selected == (0, 2):
+    mode = "standard"
+  elif selected == (2, 0):
+    mode = "reversed"
+  elif selected is not None:
+    mode = "nonstandard"
+  else:
+    mode = "unresolved"
+  return {
+    "accepted_for_capture_analysis": accepted,
+    "mode": mode,
+    "selected_chassis_bus": selected[0] if selected else None,
+    "selected_camera_bus": selected[1] if selected else None,
+    "confidence": round(confidence, 3),
+    "observations": observations,
+    "conflicts": conflicts,
+    "automatic_control_routing": False,
+    "routing_note": (
+      "The mapping is saved for offline analysis only. This test branch never changes panda safety or control-message routing automatically."
+    ),
+  }
+
+
+def _state_differential(stage_dirs: dict[str, Path]) -> dict[str, Any]:
+  inventories = {stage: _raw_inventory(path / "can_capture.jsonl") for stage, path in stage_dirs.items()}
+  baseline, ready, returned = (inventories[stage] for stage in STAGES)
+  buses = sorted(set(baseline) | set(ready) | set(returned))
+  ready_only: list[dict[str, Any]] = []
+  nrtd_only: list[dict[str, Any]] = []
+  large_rate_changes: list[dict[str, Any]] = []
+  stability: dict[str, float] = {}
+  for bus in buses:
+    first_ids, ready_ids, returned_ids = set(baseline.get(bus, {})), set(ready.get(bus, {})), set(returned.get(bus, {}))
+    union_nrtd = first_ids | returned_ids
+    stability[str(bus)] = round(len(first_ids & returned_ids) / max(len(union_nrtd), 1), 3)
+    for address in sorted(ready_ids - union_nrtd):
+      ready_only.append({"bus": bus, "address": f"0x{address:03X}", "ready_frames": ready[bus][address]["count"]})
+    for address in sorted((first_ids & returned_ids) - ready_ids):
+      nrtd_only.append({"bus": bus, "address": f"0x{address:03X}"})
+    for address in sorted(ready_ids & union_nrtd):
+      ready_count = ready[bus][address]["count"]
+      nrtd_count = max(baseline.get(bus, {}).get(address, {}).get("count", 0),
+                       returned.get(bus, {}).get(address, {}).get("count", 0))
+      ratio = ready_count / max(nrtd_count, 1)
+      if max(ready_count, nrtd_count) >= 10 and (ratio >= 2.0 or ratio <= 0.5):
+        large_rate_changes.append({"bus": bus, "address": f"0x{address:03X}",
+                                   "ready_to_nrtd_ratio": round(ratio, 3)})
+  ready_sync = any(0x00F in messages for messages in ready.values())
+  nrtd_sync = any(0x00F in messages for inv in (baseline, returned) for messages in inv.values())
+  contrast = bool(ready_only or large_rate_changes or (ready_sync and not nrtd_sync))
+  return {
+    "ready_only_messages": ready_only,
+    "nrtd_only_messages": nrtd_only,
+    "large_rate_changes": large_rate_changes,
+    "nrtd_repeat_id_jaccard": stability,
+    "sync_0x00f": {"ready": ready_sync, "nrtd": nrtd_sync},
+    "state_contrast_observed": contrast,
+    "note": "State labels are operator assertions; generic CAN traffic cannot independently prove READY on every vehicle.",
+  }
+
+
+def build_profile(reports: dict[str, dict[str, Any]], stage_dirs: dict[str, Path], snapshots: dict[str, Any]) -> dict[str, Any]:
+  identity = reports["ready"]["vehicle"]
+  firmware = reports["ready"]["firmware_inventory"]
+  topology = _topology_consensus(reports)
+  differential = _state_differential(stage_dirs)
+  exact_identity = (identity.get("available", False) and identity.get("car_fingerprint") not in (None, "", "MOCK")
+                    and not identity.get("fuzzy_fingerprint", True))
+  eps_firmware = any("eps" in entry.get("ecu", "").lower() for entry in firmware)
+  research_complete = bool(topology["accepted_for_capture_analysis"] and exact_identity and eps_firmware
+                           and differential["state_contrast_observed"])
+  return {
+    "schema": PROFILE_SCHEMA,
+    "created_utc": _now(),
+    "vehicle_enrollment": reports["ready"]["vehicle_enrollment"],
+    "vehicle": identity,
+    "firmware_inventory": firmware,
+    "operator_labelled_snapshots": snapshots,
+    "topology_consensus": topology,
+    "state_differential": differential,
+    "capture_reports": {stage: str(stage_dirs[stage] / "report.json") for stage in STAGES},
+    "research_dataset_status": "COMPLETE" if research_complete else "MORE_DATA_REQUIRED",
+    "functional_signer_ready": False,
+    "functional_signer_note": (
+      "This profile is an evidence package, not a signer. A vehicle-specific, authorized acquisition and offline analysis stage is still required."
+    ),
+    "active_follow_on": {
+      "reference": TSK_DUMPER_URL,
+      "automatic": False,
+      "requirements": [
+        "use the supported TSK Manager first and Calvin's dump branch only as its documented fallback",
+        "stop unless the dumper preflight reports ready to dump",
+        "verify that the ECU identity and memory profile are supported before any active acquisition",
+        "maintain 12 V power and keep the vehicle parked in the mode requested by the operator runbook",
+      ],
+    },
+    "control_policy": {
+      "automatic_bus_switching": False,
+      "reason": "A capture-role inference is not sufficient evidence to change safety or steering routing.",
+    },
+  }
+
+
+def _write_final_package(root: Path, state: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+  session_dir = Path(state["session_dir"])
+  reports: dict[str, dict[str, Any]] = {}
+  stage_dirs: dict[str, Path] = {}
+  snapshots: dict[str, Any] = {}
+  for stage in STAGES:
+    capture = state["captures"][stage]
+    stage_dirs[stage] = Path(capture["run_dir"])
+    reports[stage] = _read_json(stage_dirs[stage] / "report.json")
+    snapshots[stage] = capture.get("snapshot", {})
+  profile = build_profile(reports, stage_dirs, snapshots)
+  _atomic_json(session_dir / "profile.json", profile)
+  handoff = [
+    "# First-time signer research setup", "",
+    f"- Dataset status: **{profile['research_dataset_status']}**",
+    f"- Harness mode: `{profile['topology_consensus']['mode']}`",
+    f"- Chassis bus: `{profile['topology_consensus']['selected_chassis_bus']}`",
+    f"- Camera/FRC bus: `{profile['topology_consensus']['selected_camera_bus']}`",
+    f"- State contrast observed: `{profile['state_differential']['state_contrast_observed']}`", "",
+    "This is a locally reusable evidence profile, not a functional signer. It does not change panda safety or control routing.", "",
+    f"Authorized active follow-on reference: {TSK_DUMPER_URL}", "",
+  ]
+  (session_dir / "HANDOFF.md").write_text("\n".join(handoff), encoding="utf-8")
+  package_files = [path for path in sorted(session_dir.rglob("*")) if path.is_file() and path.suffix != ".zip"]
+  manifest = {}
+  for path in package_files:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+      while chunk := source.read(1024 * 1024):
+        digest.update(chunk)
+    manifest[str(path.relative_to(session_dir))] = {"size": path.stat().st_size, "sha256": digest.hexdigest()}
+  _atomic_json(session_dir / "manifest.json", manifest)
+  archive = session_dir.with_suffix(".zip")
+  with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+    for path in [*package_files, session_dir / "manifest.json"]:
+      output.write(path, arcname=f"{session_dir.name}/{path.relative_to(session_dir)}")
+  enrollment_id = profile["vehicle_enrollment"]["enrollment_id"]
+  vehicle_root = root / "vehicles" / enrollment_id
+  vehicle_root.mkdir(parents=True, exist_ok=True)
+  (vehicle_root / "LATEST").write_text(str(session_dir) + "\n", encoding="utf-8")
+  (root / "LATEST").write_text(str(session_dir) + "\n", encoding="utf-8")
+  _atomic_json(root / "active.json", {"session_dir": str(session_dir), "archive": str(archive), "profile": profile})
+  return archive, profile
+
+
+def capture_stage(stage: str, root: Path = DEFAULT_ROOT, duration: float = 60.0,
+                  wait_timeout: float = 180.0) -> dict[str, Any]:
+  if stage not in STAGES:
+    raise ValueError(f"Unknown setup stage: {stage}")
+  state = read_state(root)
+  valid_stages = {EXPECTED_WAIT_STAGE[stage], f"launching_{stage}"}
+  if state is None or state.get("stage") not in valid_stages:
+    raise RuntimeError(f"Setup is not waiting for {stage}; current stage is {state.get('stage') if state else 'none'}.")
+  snapshot = _state_snapshot()
+  state.update(stage=f"capturing_{stage}", progress={"nrtd": 15, "ready": 45, "return_nrtd": 75}[stage],
+               title=f"Capturing {stage.replace('_', ' ').upper()}",
+               instruction="Stay parked, keep openpilot disengaged, and leave the vehicle in the selected mode.",
+               done=False, error=False, pid=os.getpid())
+  _write_state(root, state)
+  session_dir = Path(state["session_dir"])
+  stage_root = session_dir / "captures" / stage
+  archive, report = signer_start.collect_live(duration, wait_timeout, stage_root)
+  run_dir, _ = _stage_result(stage_root)
+  state = read_state(root) or state
+  state["captures"][stage] = {
+    "operator_asserted_mode": "Not Ready To Drive" if stage != "ready" else "Ready To Drive",
+    "snapshot": snapshot,
+    "archive": str(archive),
+    "run_dir": str(run_dir),
+    "topology": report["topology"],
+  }
+  if stage == "nrtd":
+    state.update(stage="await_ready", progress=33, title="Step 2 of 3: Ready To Drive",
+                 instruction=("Start the vehicle into Ready To Drive, remain parked, keep openpilot disengaged, "
+                              "then return here and tap CAPTURE READY."))
+  elif stage == "ready":
+    state.update(stage="await_return_nrtd", progress=66, title="Step 3 of 3: Return to NRTD",
+                 instruction=("Turn the vehicle off or return it to Not Ready To Drive, remain parked, "
+                              "then return here and tap CAPTURE NRTD."))
+  else:
+    state.update(stage="analyzing", progress=90, title="Comparing all three states",
+                 instruction="Resolving a topology consensus and building the local enrollment profile.")
+  _write_state(root, state)
+  if stage == "return_nrtd":
+    archive, profile = _write_final_package(root, state)
+    state.update(stage="complete" if profile["research_dataset_status"] == "COMPLETE" else "blocked",
+                 progress=100, title="First-time dataset saved",
+                 instruction=(f"Saved locally at {archive}. "
+                              f"Status: {profile['research_dataset_status']}. This is not yet a functional signer."),
+                 archive=str(archive), profile_status=profile["research_dataset_status"], done=True)
+    _write_state(root, state)
+  return state
+
+
+def main() -> int:
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+  parser.add_argument("--begin", action="store_true")
+  parser.add_argument("--capture-stage", choices=STAGES)
+  parser.add_argument("--duration", type=float, default=60.0)
+  parser.add_argument("--wait-timeout", type=float, default=180.0)
+  args = parser.parse_args()
+  if args.begin == bool(args.capture_stage):
+    parser.error("choose exactly one of --begin or --capture-stage")
+  if not 10.0 <= args.duration <= 300.0:
+    parser.error("--duration must be between 10 and 300 seconds")
+  signal.signal(signal.SIGINT, signer_start._request_stop)
+  signal.signal(signal.SIGTERM, signer_start._request_stop)
+  try:
+    if args.begin:
+      state = begin_setup(args.root)
+    else:
+      state = capture_stage(args.capture_stage, args.root, args.duration, args.wait_timeout)
+  except Exception as exc:
+    state = read_state(args.root) or {}
+    state.update(stage="error", progress=state.get("progress", 0), title="First-time setup stopped",
+                 instruction=f"{type(exc).__name__}: {exc}", error=True, done=True)
+    _write_state(args.root, state)
+    return 1
+  print(json.dumps(state, sort_keys=True))
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
