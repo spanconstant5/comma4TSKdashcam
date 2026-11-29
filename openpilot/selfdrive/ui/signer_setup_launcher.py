@@ -3,12 +3,14 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime
 from typing import Any
 
 from openpilot.selfdrive.car.signer_setup import DEFAULT_ROOT, EXPECTED_WAIT_STAGE, STAGES, _write_state, begin_setup, read_state
 
 
 LOG_FILE = DEFAULT_ROOT / "launcher.log"
+STALE_LAUNCH_SECONDS = 15.0
 
 
 def process_running(pid: int | None) -> bool:
@@ -24,14 +26,24 @@ def process_running(pid: int | None) -> bool:
 def setup_running() -> bool:
   state = read_state()
   return bool(state and state.get("stage", "").startswith(("launching_", "capturing_", "analyzing"))
-              and (not state.get("pid") or process_running(state.get("pid"))))
+              and not _stale_capture(state))
+
+
+def _state_age_seconds(state: dict[str, Any]) -> float:
+  try:
+    updated = datetime.fromisoformat(str(state["updated_utc"]))
+    if updated.tzinfo is None:
+      updated = updated.replace(tzinfo=UTC)
+    return max(0.0, (datetime.now(UTC) - updated).total_seconds())
+  except (KeyError, TypeError, ValueError):
+    return float("inf")
 
 
 def _stale_capture(state: dict[str, Any] | None) -> bool:
   if state is None or not str(state.get("stage", "")).startswith(("launching_", "capturing_", "analyzing")):
     return False
   pid = state.get("pid")
-  return bool(pid and not process_running(pid))
+  return bool((pid and not process_running(pid)) or (not pid and _state_age_seconds(state) > STALE_LAUNCH_SECONDS))
 
 
 def _capture_for_stage(stage: str) -> str | None:
@@ -106,7 +118,7 @@ def run_action(duration: int = 60, wait_timeout: int = 180) -> tuple[bool, str]:
   state = read_state()
   if state is None or state.get("stage") in ("complete", "blocked", "error") or _stale_capture(state):
     try:
-      begin_setup()
+      begin_setup(replace_existing=_stale_capture(state))
       return True, status_message()
     except (OSError, RuntimeError, ValueError) as exc:
       return False, f"Could not begin setup: {exc}"
