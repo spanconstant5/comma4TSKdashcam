@@ -420,13 +420,10 @@ def compare_calvin_span(inventory: dict[int, dict[int, MessageStats]], frame_cou
     "passive_secoc_analysis": secoc,
     "covered_by_signer_start": covered,
     "missed_by_this_capture": missed,
-    "gaps_in_calvin_span_reference": [
-      "capture_ready.py had no positive READY-mode guard; Calvin's investigation records that its 75,192-frame run was probably captured in Not Ready to Drive and left the signed-ID capture open",
-      "the branch is hard-coded around one 2025 Corolla Hybrid investigation, including candidate EPS addresses/buses, firmware observations, and Sienna-derived service assumptions",
-      "it records bus observations but does not provide a reusable topology-first PASS/BLOCK gate for comma's CAN0 car/chassis and CAN2 camera/ADAS convention on each enrolled vehicle",
-      "screenshots and important raw NDJSON captures were not committed with the branch, so parts of the evidence were device- or conversation-local rather than a portable, hashed package",
-      "it has no stable per-vehicle enrollment ID tying fingerprint and complete ECU firmware tuples to repeat captures",
-      "its signed-frame detector is a useful structural heuristic, not cryptographic proof; a key still requires an independently verified oracle and vehicle-specific memory acquisition",
+    "open_items_from_calvin_investigation": [
+      "A READY-mode capture with confirmed vehicle state is still needed to identify the signed arbitration IDs and sync behavior (investigation section 9.11 and action 14.2.7).",
+      "The original screenshots and raw NDJSON remain outside the Git branch; Calvin transcribed their findings into tsk/COROLLA_INVESTIGATION.md (sections 0.1 and 13.2).",
+      "The report records a sweep data-integrity defect and recommends checking the underlying records before relying on affected classifications (section 9.18).",
     ],
     "intentionally_deferred_by_passive_boundary": [
       "active EPS address/bus probing and diagnostic-session state reads",
@@ -648,8 +645,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- READY assessment: {secoc['ready_mode_assessment']}", "",
             "### What this capture still missed", ""]
   lines += [f"- {item}" for item in comparison["missed_by_this_capture"]]
-  lines += ["", "### What Calvin's `span` work itself missed", ""]
-  lines += [f"- {item}" for item in comparison["gaps_in_calvin_span_reference"]]
+  lines += ["", "### Open items Calvin documented for this Corolla", ""]
+  lines += [f"- {item}" for item in comparison["open_items_from_calvin_investigation"]]
   lines += ["", "### Intentionally deferred by the passive boundary", ""]
   lines += [f"- {item}" for item in comparison["intentionally_deferred_by_passive_boundary"]]
   lines += ["", "## 8. Vehicle-specific lab work still required", ""]
