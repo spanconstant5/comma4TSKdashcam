@@ -33,6 +33,26 @@ CALVIN_SPAN_REFERENCE = {
   "commit": "eeb87f4f9cbcba2ee9c358c8d93015a513c1f822",
   "investigation": "tsk/COROLLA_INVESTIGATION.md",
 }
+CALVIN_TSK_DUMPER_REFERENCE = {
+  "title": "TSK Dumper",
+  "url": "https://docs.google.com/document/d/15SGc75xf2APEI8hePDwYObwrK4ig_fO7kr5fY2eaN4Q/edit?tab=t.0",
+  "normal_tool": "https://github.com/optskug/docs#setup-guide",
+  "fallback_tool": "calvinpark/dump",
+  "scope": "authorized active follow-on acquisition after a successful preflight; not executed by Signer Start",
+  "operator_requirements": [
+    "maintain the vehicle 12 V battery or recharge it between acquisition rounds",
+    "use Not Ready To Drive mode and stop if preflight does not report ready to dump",
+    "collect repeated DataFlash, Local RAM (PE1), Global RAM, and extended-code samples across restarts",
+    "download the resulting dump ZIP and share it privately with the intended researcher",
+  ],
+  "documented_target_yield": {
+    "code_flash": 1,
+    "data_flash_approximate": 7,
+    "local_ram_pe1": 3,
+    "global_ram": 3,
+    "code_flash_extended_area": 3,
+  },
+}
 DEFAULT_OUTPUT_ROOT = Path("/data/signer-start")
 EXPECTED_CHASSIS_BUS = 0
 EXPECTED_CAMERA_BUS = 2
@@ -413,6 +433,7 @@ def compare_calvin_span(inventory: dict[int, dict[int, MessageStats]], frame_cou
   missed.append("a paired Not-Ready-to-Drive versus READY capture; one Signer Start run records only one vehicle state")
   return {
     "reference": CALVIN_SPAN_REFERENCE,
+    "operator_follow_on_reference": CALVIN_TSK_DUMPER_REFERENCE,
     "comparison_scope": (
       "Evidence comparison only. Calvin's span branch is vehicle-specific and includes active diagnostics; "
       "Signer Start remains a general, receive-only enrollment tool."
@@ -647,6 +668,13 @@ def render_markdown(report: dict[str, Any]) -> str:
   lines += [f"- {item}" for item in comparison["missed_by_this_capture"]]
   lines += ["", "### Open items Calvin documented for this Corolla", ""]
   lines += [f"- {item}" for item in comparison["open_items_from_calvin_investigation"]]
+  dumper = comparison["operator_follow_on_reference"]
+  lines += ["", "### Calvin's active follow-on acquisition runbook", "",
+            f"- Reference: [{dumper['title']}]({dumper['url']})",
+            f"- Scope: {dumper['scope']}",
+            f"- Preferred tool: `{dumper['normal_tool']}`; fallback: `{dumper['fallback_tool']}`",
+            "- The runbook requires a successful preflight and repeated acquisitions across vehicle restarts; "
+            "Signer Start records this handoff but does not run it."]
   lines += ["", "### Intentionally deferred by the passive boundary", ""]
   lines += [f"- {item}" for item in comparison["intentionally_deferred_by_passive_boundary"]]
   lines += ["", "## 8. Vehicle-specific lab work still required", ""]

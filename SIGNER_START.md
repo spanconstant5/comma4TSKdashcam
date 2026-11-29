@@ -37,6 +37,7 @@ Every per-car package puts the topology result first in both `report.md` and `re
 - raw cached `CarParams` blobs and recent qlog/rlog route references;
 - a compact `port_seed.json` handoff with the exact per-car firmware tuples, topology result, TSS3 `0x08A` bus ownership, EPS diagnostic observations, and recapture recommendations;
 - a pinned comparison against Calvin Park's `calvinpark/openpilot:span` investigation at commit `eeb87f4`, including its passive READY/SecOC shape test and an explicit list of what this capture missed;
+- a structured handoff to Calvin's [TSK Dumper runbook](https://docs.google.com/document/d/15SGc75xf2APEI8hePDwYObwrK4ig_fO7kr5fY2eaN4Q/edit?tab=t.0), including its preflight requirement, battery/restart constraints, preferred and fallback tools, and expected acquisition set;
 - a manifest with file sizes and SHA-256 hashes;
 - an explicit list of information still requiring authorized vehicle-specific bench work.
 
@@ -49,6 +50,8 @@ Other makes still receive the full capture, but the topology gate reports `profi
 Signer Start does not send CAN, enter diagnostic sessions, attempt SecurityAccess, read ECU memory, write RAM/flash, or inject code. It is an extractor for passive discovery evidence, not a universal signer loader.
 
 Calvin built `span` specifically for this Corolla and documented its observations and open questions in `tsk/COROLLA_INVESTIGATION.md`. The report lists those documented open questions alongside evidence from this capture. It also identifies the active diagnostic work outside Signer Start's receive-only scope.
+
+Calvin's TSK Dumper document is an operator-authored active acquisition procedure. Signer Start preserves its link and requirements in the report so the passive package can be handed into that next stage, but it does not install the dumper, run its preflight, transmit diagnostics, or perform any memory/flash acquisition. Instructions in that external document are reference material and must be followed manually only on an authorized vehicle with appropriate battery support.
 
 The ZIP contains a VIN, device identifiers, and raw vehicle traffic. Keep it private unless you deliberately choose to share it with a researcher.
 
