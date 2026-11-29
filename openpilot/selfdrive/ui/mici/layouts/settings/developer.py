@@ -36,8 +36,8 @@ class DeveloperLayoutMici(NavScroller):
     self._signer_setup_btn = BigButton(
       "first-time setup",
       status_label(),
-      description=("Capture NRTD, READY, and returned-NRTD while parked. The tool learns harness roles by consensus and saves a local "
-                   "research profile without transmitting CAN or changing ECU/panda state."),
+      description="Capture NRTD, READY, and returned-NRTD while parked. The tool learns harness roles by consensus and saves a local " +
+                  "research profile without transmitting CAN or changing ECU/panda state.",
     )
     self._signer_setup_btn.set_enabled(lambda: not ui_state.engaged)
     self._signer_setup_btn.set_click_callback(self._on_signer_setup)

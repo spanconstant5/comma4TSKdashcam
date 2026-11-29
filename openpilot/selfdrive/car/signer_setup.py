@@ -16,7 +16,7 @@ import signal
 import time
 import zipfile
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +33,7 @@ TSK_DUMPER_URL = "https://docs.google.com/document/d/15SGc75xf2APEI8hePDwYObwrK4
 
 
 def _now() -> str:
-  return datetime.now(timezone.utc).isoformat()
+  return datetime.now(UTC).isoformat()
 
 
 def _atomic_json(path: Path, value: Any) -> None:
@@ -72,10 +72,8 @@ def begin_setup(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
     "stage": "await_nrtd",
     "progress": 0,
     "title": "Step 1 of 3: Not Ready To Drive",
-    "instruction": (
-      "Park safely. Put the vehicle in Not Ready To Drive mode, keep openpilot disengaged, "
-      "then return here and tap CAPTURE NRTD."
-    ),
+    "instruction": "Park safely. Put the vehicle in Not Ready To Drive mode, keep openpilot disengaged, " +
+                   "then return here and tap CAPTURE NRTD.",
     "captures": {},
     "done": False,
     "error": False,
@@ -333,12 +331,12 @@ def capture_stage(stage: str, root: Path = DEFAULT_ROOT, duration: float = 60.0,
   }
   if stage == "nrtd":
     state.update(stage="await_ready", progress=33, title="Step 2 of 3: Ready To Drive",
-                 instruction=("Start the vehicle into Ready To Drive, remain parked, keep openpilot disengaged, "
-                              "then return here and tap CAPTURE READY."))
+                 instruction="Start the vehicle into Ready To Drive, remain parked, keep openpilot disengaged, " +
+                             "then return here and tap CAPTURE READY.")
   elif stage == "ready":
     state.update(stage="await_return_nrtd", progress=66, title="Step 3 of 3: Return to NRTD",
-                 instruction=("Turn the vehicle off or return it to Not Ready To Drive, remain parked, "
-                              "then return here and tap CAPTURE NRTD."))
+                 instruction="Turn the vehicle off or return it to Not Ready To Drive, remain parked, " +
+                             "then return here and tap CAPTURE NRTD.")
   else:
     state.update(stage="analyzing", progress=90, title="Comparing all three states",
                  instruction="Resolving a topology consensus and building the local enrollment profile.")
@@ -347,8 +345,8 @@ def capture_stage(stage: str, root: Path = DEFAULT_ROOT, duration: float = 60.0,
     archive, profile = _write_final_package(root, state)
     state.update(stage="complete" if profile["research_dataset_status"] == "COMPLETE" else "blocked",
                  progress=100, title="First-time dataset saved",
-                 instruction=(f"Saved locally at {archive}. "
-                              f"Status: {profile['research_dataset_status']}. This is not yet a functional signer."),
+                 instruction=f"Saved locally at {archive}. " +
+                             f"Status: {profile['research_dataset_status']}. This is not yet a functional signer.",
                  archive=str(archive), profile_status=profile["research_dataset_status"], done=True)
     _write_state(root, state)
   return state

@@ -19,7 +19,7 @@ import time
 import zipfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -434,17 +434,18 @@ def compare_calvin_span(inventory: dict[int, dict[int, MessageStats]], frame_cou
   return {
     "reference": CALVIN_SPAN_REFERENCE,
     "operator_follow_on_reference": CALVIN_TSK_DUMPER_REFERENCE,
-    "comparison_scope": (
-      "Evidence comparison only. Calvin's span branch is vehicle-specific and includes active diagnostics; "
-      "Signer Start remains a general, receive-only enrollment tool."
-    ),
+    "comparison_scope": "Evidence comparison only. Calvin's span branch is vehicle-specific and includes active diagnostics; " +
+                        "Signer Start remains a general, receive-only enrollment tool.",
     "passive_secoc_analysis": secoc,
     "covered_by_signer_start": covered,
     "missed_by_this_capture": missed,
     "open_items_from_calvin_investigation": [
-      "A READY-mode capture with confirmed vehicle state is still needed to identify the signed arbitration IDs and sync behavior (investigation section 9.11 and action 14.2.7).",
-      "The original screenshots and raw NDJSON remain outside the Git branch; Calvin transcribed their findings into tsk/COROLLA_INVESTIGATION.md (sections 0.1 and 13.2).",
-      "The report records a sweep data-integrity defect and recommends checking the underlying records before relying on affected classifications (section 9.18).",
+      "A READY-mode capture with confirmed vehicle state is still needed to identify the signed arbitration IDs and sync behavior " +
+      "(investigation section 9.11 and action 14.2.7).",
+      "The original screenshots and raw NDJSON remain outside the Git branch; Calvin transcribed their findings into " +
+      "tsk/COROLLA_INVESTIGATION.md (sections 0.1 and 13.2).",
+      "The report records a sweep data-integrity defect and recommends checking the underlying records before relying on affected " +
+      "classifications (section 9.18).",
     ],
     "intentionally_deferred_by_passive_boundary": [
       "active EPS address/bus probing and diagnostic-session state reads",
@@ -582,7 +583,7 @@ def build_report(inventory: dict[int, dict[int, MessageStats]], capture_seconds:
   recommendations = _capture_recommendations(topology, vehicle, firmware, tss3)
   return {
     "schema": REPORT_SCHEMA,
-    "created_utc": datetime.now(timezone.utc).isoformat(),
+    "created_utc": datetime.now(UTC).isoformat(),
     "topology": topology,
     "vehicle_enrollment": enrollment,
     "tss3_vehicle_analysis": tss3,
@@ -673,7 +674,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"- Reference: [{dumper['title']}]({dumper['url']})",
             f"- Scope: {dumper['scope']}",
             f"- Preferred tool: `{dumper['normal_tool']}`; fallback: `{dumper['fallback_tool']}`",
-            "- The runbook requires a successful preflight and repeated acquisitions across vehicle restarts; "
+            "- The runbook requires a successful preflight and repeated acquisitions across vehicle restarts; " +
             "Signer Start records this handoff but does not run it."]
   lines += ["", "### Intentionally deferred by the passive boundary", ""]
   lines += [f"- {item}" for item in comparison["intentionally_deferred_by_passive_boundary"]]
@@ -681,7 +682,8 @@ def render_markdown(report: dict[str, Any]) -> str:
   lines += [f"- {item}" for item in report["still_requires_vehicle_specific_lab_work"]]
   lines += ["", "## Safety and privacy boundary", "",
             "This package contains vehicle identifiers and raw CAN traffic. Keep it private unless deliberately sharing it with a researcher. ",
-            "Signer Start is passive: it does not transmit CAN, enter diagnostic sessions, attempt SecurityAccess, dump memory, write RAM/flash, or inject code. ",
+            "Signer Start is passive: it does not transmit CAN, enter diagnostic sessions, attempt SecurityAccess, dump memory, " +
+            "write RAM/flash, or inject code. ",
             "A topology PASS only permits further authorized lab analysis.", ""]
   return "\n".join(lines)
 
@@ -702,7 +704,7 @@ def _sha256_file(path: Path) -> str:
 
 def _emit_status(output_root: Path, stage: str, title: str, detail: str, progress: int,
                  *, done: bool = False, error: bool = False, archive: str | None = None) -> None:
-  status = {"schema": STATUS_SCHEMA, "updated_utc": datetime.now(timezone.utc).isoformat(), "pid": os.getpid(),
+  status = {"schema": STATUS_SCHEMA, "updated_utc": datetime.now(UTC).isoformat(), "pid": os.getpid(),
             "stage": stage, "title": title, "detail": detail, "progress": progress, "done": done, "error": error,
             "archive": archive}
   output_root.mkdir(parents=True, exist_ok=True)

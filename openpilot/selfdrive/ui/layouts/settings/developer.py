@@ -27,7 +27,7 @@ DESCRIPTIONS = {
     "Changing this setting will restart openpilot if the car is powered on."
   ),
   'signer_setup': tr_noop(
-    "A guided, parked first-time enrollment that captures Not Ready To Drive, Ready To Drive, and returned-NRTD traffic. "
+    "A guided, parked first-time enrollment that captures Not Ready To Drive, Ready To Drive, and returned-NRTD traffic. " +
     "It learns the harness roles by consensus and saves a local research profile without transmitting CAN or changing ECU/panda state."
   ),
 }

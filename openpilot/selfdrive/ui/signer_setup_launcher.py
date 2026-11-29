@@ -69,7 +69,7 @@ def status_title() -> str:
 def status_instruction() -> str:
   state = read_state()
   if state is None:
-    return ("Create a parked, three-state first-time enrollment package. The wizard records NRTD, READY, and returned-NRTD "
+    return ("Create a parked, three-state first-time enrollment package. The wizard records NRTD, READY, and returned-NRTD " +
             "traffic, detects harness roles by consensus, and saves the result locally without changing ECU or panda state.")
   return str(state.get("instruction", ""))
 
@@ -95,7 +95,8 @@ def action_prompt() -> tuple[str, str]:
   stage = str(state.get("stage", ""))
   prompts = {
     "await_nrtd": ("Capture Not Ready To Drive", "Confirm the vehicle is parked in NRTD and openpilot is disengaged, then begin the 60-second capture."),
-    "await_ready": ("Capture Ready To Drive", "Confirm the vehicle is Ready To Drive but still parked, with openpilot disengaged, then begin the 60-second capture."),
+    "await_ready": ("Capture Ready To Drive", "Confirm the vehicle is Ready To Drive but still parked, with openpilot disengaged, " +
+                    "then begin the 60-second capture."),
     "await_return_nrtd": ("Capture returned NRTD", "Confirm the vehicle has returned to NRTD and remains parked, then begin the final 60-second capture."),
   }
   return prompts.get(stage, ("Setup is running", status_instruction()))
