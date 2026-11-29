@@ -2,10 +2,10 @@ from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, BigParamControl, BigCircleParamControl, GreyBigButton
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton, BigConfirmationDialog
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
-from openpilot.selfdrive.ui.signer_start_launcher import capture_running, start_capture, status_label, status_message
+from openpilot.selfdrive.ui.signer_setup_launcher import action_prompt, run_action, setup_running, status_label, status_message
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
 
@@ -33,14 +33,14 @@ class DeveloperLayoutMici(NavScroller):
     super().__init__()
     self._ssh_fetcher = SshKeyFetcher(ui_state.params)
 
-    self._signer_start_btn = BigButton(
-      "signer start",
+    self._signer_setup_btn = BigButton(
+      "first-time setup",
       status_label(),
-      description="Enroll this car with a passive, topology-first package containing raw CAN and existing vehicle/firmware metadata. "
-                  "It never transmits CAN or changes an ECU. Files are saved under /data/signer-start.",
+      description=("Capture NRTD, READY, and returned-NRTD while parked. The tool learns harness roles by consensus and saves a local "
+                   "research profile without transmitting CAN or changing ECU/panda state."),
     )
-    self._signer_start_btn.set_enabled(lambda: ui_state.is_offroad())
-    self._signer_start_btn.set_click_callback(self._on_signer_start)
+    self._signer_setup_btn.set_enabled(lambda: not ui_state.engaged)
+    self._signer_setup_btn.set_click_callback(self._on_signer_setup)
 
     def github_username_callback(username: str):
       if username:
@@ -100,7 +100,7 @@ class DeveloperLayoutMici(NavScroller):
                                               description="Show touch locations and the UI frame rate.")
 
     self._scroller.add_widgets([
-      self._signer_start_btn,
+      self._signer_setup_btn,
       self._adb_toggle,
       self._ssh_toggle,
       self._ssh_keys_btn,
@@ -149,16 +149,19 @@ class DeveloperLayoutMici(NavScroller):
   def _update_state(self):
     super()._update_state()
     self._ssh_fetcher.update()
-    self._signer_start_btn.set_value(status_label())
+    self._signer_setup_btn.set_value(status_label())
 
-  def _on_signer_start(self):
-    if capture_running():
-      gui_app.push_widget(BigDialog("signer start", status_message()))
+  def _on_signer_setup(self):
+    if setup_running():
+      gui_app.push_widget(BigDialog("first-time setup", status_message()))
       return
-    started, message = start_capture()
-    if started:
-      message += " Package output is under /data/signer-start and contains private vehicle identifiers and raw CAN data."
-    gui_app.push_widget(BigDialog("signer start", message))
+    title, _ = action_prompt()
+
+    def confirmed():
+      _, message = run_action()
+      gui_app.push_widget(BigDialog("first-time setup", message))
+
+    gui_app.push_widget(BigConfirmationDialog(title.lower(), gui_app.texture("icons_mici/setup/warning.png", 64, 64), confirmed))
 
   def show_event(self):
     super().show_event()
