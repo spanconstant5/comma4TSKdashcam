@@ -148,10 +148,10 @@ def test_calvin_span_comparison_reports_covered_missing_and_deferred_work() -> N
   comparison = report["calvin_span_comparison"]
   assert comparison["reference"]["commit"] == "eeb87f4f9cbcba2ee9c358c8d93015a513c1f822"
   assert any("paired Not-Ready-to-Drive" in item for item in comparison["missed_by_this_capture"])
-  assert any("READY-mode guard" in item for item in comparison["gaps_in_calvin_span_reference"])
-  assert any("raw NDJSON" in item for item in comparison["gaps_in_calvin_span_reference"])
+  assert any("READY-mode capture" in item for item in comparison["open_items_from_calvin_investigation"])
+  assert any("raw NDJSON" in item for item in comparison["open_items_from_calvin_investigation"])
   assert any("SecurityAccess" in item for item in comparison["intentionally_deferred_by_passive_boundary"])
   markdown = render_markdown(report)
   assert "Comparison with Calvin" in markdown
-  assert "What Calvin's `span` work itself missed" in markdown
+  assert "Open items Calvin documented for this Corolla" in markdown
   assert build_port_seed(report)["calvin_span_comparison"] == comparison
