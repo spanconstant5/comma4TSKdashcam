@@ -151,7 +151,14 @@ def test_calvin_span_comparison_reports_covered_missing_and_deferred_work() -> N
   assert any("READY-mode capture" in item for item in comparison["open_items_from_calvin_investigation"])
   assert any("raw NDJSON" in item for item in comparison["open_items_from_calvin_investigation"])
   assert any("SecurityAccess" in item for item in comparison["intentionally_deferred_by_passive_boundary"])
+  dumper = comparison["operator_follow_on_reference"]
+  assert dumper["title"] == "TSK Dumper"
+  assert dumper["fallback_tool"] == "calvinpark/dump"
+  assert dumper["documented_target_yield"]["data_flash_approximate"] == 7
+  assert any("preflight" in item for item in dumper["operator_requirements"])
   markdown = render_markdown(report)
   assert "Comparison with Calvin" in markdown
   assert "Open items Calvin documented for this Corolla" in markdown
+  assert "Calvin's active follow-on acquisition runbook" in markdown
+  assert "15SGc75xf2APEI8hePDwYObwrK4ig_fO7kr5fY2eaN4Q" in markdown
   assert build_port_seed(report)["calvin_span_comparison"] == comparison
